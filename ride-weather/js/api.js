@@ -1,10 +1,10 @@
-// Three free services, none needing a key. Swap a provider by editing one function.
-import { buildRoute } from "./core.js";
+// Free services, none needing a key. Swap a provider by editing one function.
+import { buildRoute, placeFromEsri, placeFromPhoton, rankPlaces, shortenState } from "./core.js";
 
-async function getJson(url, what) {
+async function getJson(url, what, timeout = 20000) {
   let res;
   try {
-    res = await fetch(url, { signal: AbortSignal.timeout(20000) });
+    res = await fetch(url, { signal: AbortSignal.timeout(timeout) });
   } catch {
     throw new Error(`Couldn't reach the ${what} service. Check your connection and try again.`);
   }
@@ -18,18 +18,104 @@ async function getJson(url, what) {
   return body;
 }
 
-// Nominatim asks for at most one request a second and no search-as-you-type,
+// Search-as-you-type. ArcGIS is fast and knows street addresses, but only gives
+// coordinates for the place that gets picked (see locatePlace). Photon is the backup.
+const ESRI = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer";
+const ESRI_KEY = ""; // optional ArcGIS API key
+
+async function esri(path, params) {
+  const q = new URLSearchParams({ f: "json", ...params, ...(ESRI_KEY && { token: ESRI_KEY }) });
+  const data = await getJson(`${ESRI}/${path}?${q}`, "place search", 5000);
+  if (data.error) throw new Error("The place search service had a problem. Try again shortly."); // sent with status 200
+  return data;
+}
+
+const inNorthAmerica = (near) => /-(US|CA)$/i.test(navigator.language) &&
+  (!near || (near[0] > 18 && near[1] > -180 && near[1] < -52));
+
+// `gap` is the least time between requests, in ms. Photon blocks heavier use.
+const sources = [
+  { gap: 250, downUntil: 0, async search(typedText, near) {
+    const text = shortenState(typedText);
+    const ask = async (extra) => {
+      const data = await esri("suggest", { text, maxSuggestions: "15", ...(near && { location: `${near[1].toFixed(1)},${near[0].toFixed(1)}` }), ...extra });
+      // Collections are categories like "Coffee Shop", not places.
+      return (data.suggestions ?? []).filter((s) => !s.isCollection).map(placeFromEsri);
+    };
+    // Worldwide results alone put Santa Cruz, Bolivia ahead of Santa Cruz, CA.
+    if (!inNorthAmerica(near)) return rankPlaces(text, await ask());
+    return rankPlaces(text, ...await Promise.all([ask({ countryCode: "USA,CAN" }), ask()]));
+  } },
+  { gap: 1000, downUntil: 0, async search(text, near) {
+    const q = new URLSearchParams({ q: text, limit: "5" });
+    if (near) { q.set("lat", near[0].toFixed(1)); q.set("lon", near[1].toFixed(1)); q.set("zoom", "10"); }
+    const data = await getJson(`https://photon.komoot.io/api/?${q}`, "place search", 5000);
+    return (data.features ?? []).map(placeFromPhoton);
+  } },
+];
+const working = () => sources.filter((s) => s.downUntil <= Date.now());
+export const suggestGap = () => working()[0]?.gap ?? 1000;
+
+async function search(text, near) {
+  for (const source of working()) {
+    try {
+      const seen = new Set();
+      return (await source.search(text, near))
+        .filter((p) => p.label && !seen.has(p.label) && seen.add(p.label)).slice(0, 5);
+    } catch {
+      source.downUntil = Date.now() + 30000; // leave it alone for a while
+    }
+  }
+  throw new Error("Couldn't reach the place search service.");
+}
+
+/** Places matching unfinished text. `near` is an optional [lat, lon] to rank closer places first. */
+const typed = new Map();
+export function suggestPlaces(query, near) {
+  const text = query.trim();
+  const key = `${text.toLowerCase()}|${near?.map((x) => x.toFixed(1)) ?? ""}`;
+  if (!typed.has(key)) {
+    // Keep the promise, so asking twice at once sends one request.
+    const found = search(text, near);
+    typed.set(key, found);
+    found.catch(() => typed.delete(key));
+  }
+  return typed.get(key);
+}
+
+/** Coordinates for a suggestion that came without them. */
+const located = new Map();
+export function locatePlace(place) {
+  if (place.point) return Promise.resolve(place.point);
+  const key = place.magicKey ?? place.label;
+  if (!located.has(key)) {
+    const found = esri("findAddressCandidates", {
+      SingleLine: place.query ?? place.label, maxLocations: "1", ...(place.magicKey && { magicKey: place.magicKey }),
+    }).then((d) => d.candidates?.[0], () => null).then(async (c) => {
+      const point = c ? [c.location.y, c.location.x] : (await findPlaces(place.label))[0]?.point;
+      if (!point) throw new Error(`Couldn't find “${place.label}” on the map. Try another place.`);
+      return point;
+    });
+    located.set(key, found);
+    found.catch(() => located.delete(key));
+  }
+  return located.get(key);
+}
+
+// The fallback for finished text with no suggestions. Nominatim asks for at most one request a second and no search-as-you-type,
 // so lookups run one at a time and only once a field is finished.
 let queue = Promise.resolve();
 const cache = new Map();
-export function findPlaces(query) {
-  const key = query.trim().toLowerCase();
+export function findPlaces(query, near) {
+  const key = `${query.trim().toLowerCase()}|${near?.map((x) => x.toFixed(1)) ?? ""}`;
   if (cache.has(key)) return Promise.resolve(cache.get(key));
   const run = queue.then(async () => {
     if (cache.has(key)) return cache.get(key);
     const q = new URLSearchParams({ q: query.trim(), format: "jsonv2", limit: "5" });
+    // Prefers this area without ruling out the rest of the world.
+    if (near) q.set("viewbox", [near[1] - 1.5, near[0] - 1.5, near[1] + 1.5, near[0] + 1.5].map((x) => x.toFixed(1)).join(","));
     const rows = await getJson(`https://nominatim.openstreetmap.org/search?${q}`, "place search");
-    const places = rows.map((r) => ({ label: r.display_name, point: [Number(r.lat), Number(r.lon)] }));
+    const places = rows.map((r) => ({ name: r.name || r.display_name.split(",")[0], label: r.display_name, point: [Number(r.lat), Number(r.lon)] }));
     cache.set(key, places);
     return places;
   });

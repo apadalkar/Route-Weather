@@ -153,6 +153,106 @@ export function betterDeparture(options) {
     known.find((o) => RANK[o.status] < RANK[now.status]) ?? null;
 }
 
+/** An ArcGIS suggestion as { name, detail, label, query, magicKey }, with no point yet. */
+export function placeFromEsri({ text, magicKey }) {
+  const label = text.replace(/, USA( \(.*\))?$/, "").replace(/, ([A-Z]{2}), (\d{5})$/, ", $1 $2");
+  const [name, ...rest] = label.split(", ");
+  return { name, detail: rest.join(", "), label, query: text, magicKey };
+}
+
+const STATES = Object.fromEntries(("Alabama AL,Alaska AK,Arizona AZ,Arkansas AR,California CA,Colorado CO,Connecticut CT,Delaware DE," +
+  "Florida FL,Georgia GA,Hawaii HI,Idaho ID,Illinois IL,Indiana IN,Iowa IA,Kansas KS,Kentucky KY,Louisiana LA,Maine ME,Maryland MD," +
+  "Massachusetts MA,Michigan MI,Minnesota MN,Mississippi MS,Missouri MO,Montana MT,Nebraska NE,Nevada NV,New Hampshire NH,New Jersey NJ," +
+  "New Mexico NM,New York NY,North Carolina NC,North Dakota ND,Ohio OH,Oklahoma OK,Oregon OR,Pennsylvania PA,Rhode Island RI," +
+  "South Carolina SC,South Dakota SD,Tennessee TN,Texas TX,Utah UT,Vermont VT,Virginia VA,Washington WA,West Virginia WV," +
+  "Wisconsin WI,Wyoming WY").split(",").map((s) => [s.slice(0, -3).toLowerCase(), s.slice(-2)]));
+
+/** "Monterey, California" to "Monterey, CA", which ArcGIS matches far better. */
+export const shortenState = (text) =>
+  text.replace(/,\s*([a-z ]+?)\s*$/i, (all, s) => (STATES[s.toLowerCase()] ? `, ${STATES[s.toLowerCase()]}` : all));
+
+/** Order suggestions for what was typed: a town of that name, then other nearby
+ *  areas starting with it, then everything else as the service ranked it.
+ *  `abroad` holds worldwide matches; the best one always gets a place. */
+export function rankPlaces(text, local, abroad = [], count = 5) {
+  const plain = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[\s,]+/g, " ").trim();
+  const want = plain(text);
+  const seen = new Set();
+  const score = (p, far) => {
+    const parts = p.label.split(", ").length;
+    if (/\d/.test(p.label) || parts > (far ? 3 : 2)) return 0;
+    if (plain(p.name) === want || plain(p.label) === want) return 2;
+    return !far && plain(p.label).startsWith(want) ? 1 : 0;
+  };
+  const rows = [...local.map((p) => [p, false]), ...abroad.map((p) => [p, true])]
+    .filter(([p]) => p.label && !seen.has(p.label) && seen.add(p.label))
+    .map(([p, far]) => ({ p, far, score: score(p, far) }))
+    .sort((a, b) => b.score - a.score);
+  const top = rows.slice(0, count);
+  const best = rows.find((r) => r.far);
+  if (best && local.length && !top.includes(best)) top[top.length - 1] = best;
+  return top.map((r) => r.p);
+}
+
+/** A Photon search result as { name, detail, label, point }. */
+export function placeFromPhoton({ properties: p, geometry }) {
+  const street = [p.housenumber, p.street].filter(Boolean).join(" ");
+  const name = p.name || street || p.city || p.state || p.country || "";
+  const region = [p.state, p.postcode].filter(Boolean).join(" ");
+  const detail = [...new Set([street, p.city || p.county, region, p.countrycode === "US" ? "" : p.country])]
+    .filter((x) => x && x !== name).join(", ");
+  const [lon, lat] = geometry.coordinates;
+  return { name, detail, label: [name, detail].filter(Boolean).join(", "), point: [lat, lon] };
+}
+
+/** Read a trip or place from text containing a Google Maps link.
+ *  Returns null if there's no such link, { short: true } for a share link that
+ *  only Google can expand, { place }, or { from, to, mode, skipped }. Ends are
+ *  { label, name, point? }, or null for "your location". */
+export function parseGoogleMaps(text) {
+  let url;
+  try { url = new URL(text.match(/https?:\/\/\S+/i)[0]); } catch { return null; }
+  if (/^(maps\.app\.goo\.gl|goo\.gl)$/.test(url.hostname)) return { short: true };
+  if (!/^(www\.|maps\.)?google\.(com|[a-z]{2,3})(\.[a-z]{2})?$/.test(url.hostname)) return null;
+  if (!url.hostname.startsWith("maps.") && !/^\/maps(\/|$)/.test(url.pathname)) return null;
+
+  const end = (raw, point) => {
+    const label = raw?.trim();
+    if (!label || /^(your|my|current) location$/i.test(label)) return null;
+    const at = label.match(/^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/);
+    if (at) return { label, name: "Dropped pin", point: [Number(at[1]), Number(at[2])] };
+    return { label, name: label.split(",")[0], ...(point && { point }) };
+  };
+  const q = url.searchParams;
+  const to = q.get("destination") ?? q.get("daddr");
+  if (to) {
+    return { from: end(q.get("origin") ?? q.get("saddr")), to: end(to),
+      mode: q.get("travelmode") === "bicycling" ? "bike" : "car", skipped: Boolean(q.get("waypoints")) };
+  }
+
+  const decode = (s) => { try { return decodeURIComponent(s.replace(/\+/g, " ")); } catch { return s; } };
+  const parts = url.pathname.split("/").slice(url.pathname.startsWith("/maps") ? 2 : 1);
+  const data = parts.find((s) => s.startsWith("data=")) ?? "";
+  if (parts[0] === "place" && parts[1]) {
+    const at = data.match(/!3d(-?[\d.]+)!4d(-?[\d.]+)/);
+    const place = end(decode(parts[1]), at && [Number(at[1]), Number(at[2])]);
+    return place && { place };
+  }
+  if (parts[0] !== "dir") return null;
+  const stop = parts.findIndex((s) => s.startsWith("@") || s.startsWith("data="));
+  const names = parts.slice(1, stop < 0 ? undefined : stop).map(decode);
+  while (names.length > 2 && !names.at(-1)) names.pop(); // trailing slash
+  if (names.length < 2) return null;
+  // Named stops have coordinates in `data`, in order. Use them only if they all line up.
+  const points = [...data.matchAll(/!2m2!1d(-?[\d.]+)!2d(-?[\d.]+)/g)].map((m) => [Number(m[2]), Number(m[1])]);
+  const plain = names.map((n) => end(n));
+  const named = plain.filter((e) => e && !e.point).length;
+  const aligned = points.length === named;
+  const ends = names.map((n, i) => end(n, aligned && plain[i] && !plain[i].point ? points.shift() : null));
+  if (!ends.at(-1)) return null;
+  return { from: ends[0], to: ends.at(-1), mode: /!3e1(?!\d)/.test(data) ? "bike" : "car", skipped: ends.length > 2 };
+}
+
 export function googleMapsUrl(from, to, mode) {
   const q = new URLSearchParams({
     api: "1",
