@@ -93,9 +93,13 @@ test("Google Maps links", () => {
   const g = c.parseGoogleMaps, M = "https://www.google.com/maps";
   const two = g(`${M}/dir/San+Jose+Diridon+Station,+65+Cahill+St/Santa+Cruz,+CA/@37.1,-122.1,11z/data=!3m1!4b1!4m14!4m13!1m5!1m1!1s0x1:0x2!2m2!1d-121.9025!2d37.3299!1m5!1m1!1s0x3:0x4!2m2!1d-122.0166!2d36.9645!3e0?entry=ttu`);
   assert.deepEqual(two, { from: { label: "San Jose Diridon Station, 65 Cahill St", name: "San Jose Diridon Station", point: [37.3299, -121.9025] },
-    to: { label: "Santa Cruz, CA", name: "Santa Cruz", point: [36.9645, -122.0166] }, mode: "car", skipped: false });
+    to: { label: "Santa Cruz, CA", name: "Santa Cruz", point: [36.9645, -122.0166] }, mode: "car", skipped: false, time: null });
   const bike = g(`${M}/dir/37.3,-121.9/Santa+Cruz/@37.1,-122.1,11z/data=!4m9!4m8!1m0!1m5!1m1!1s0x1:0x2!2m2!1d-122.02!2d36.97!3e1`);
   assert.deepEqual([bike.from.point, bike.to.point, bike.mode], [[37.3, -121.9], [36.97, -122.02], "bike"]);
+  const timed = (s) => g(`${M}/dir/A/B/data=!4m18!4m17${s}!3e0?entry=ttu`).time;
+  assert.deepEqual(timed("!2m3!6e0!7e2!8j1798320600"), { at: "2026-12-26T21:30", arrive: false });
+  assert.deepEqual(timed("!2m3!6e1!7e2!8j1798320600"), { at: "2026-12-26T21:30", arrive: true });
+  assert.equal(timed(""), null);
   const stops = g(`${M}/dir/A/B/C/data=!2m2!1d1!2d2!2m2!1d3!2d4!2m2!1d5!2d6`);
   assert.deepEqual([stops.from.point, stops.to.point, stops.skipped], [[2, 1], [6, 5], true]);
   assert.equal(g(`${M}/dir/A/B/C/data=!2m2!1d1!2d2`).to.point, undefined); // never guess

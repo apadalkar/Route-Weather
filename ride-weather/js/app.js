@@ -30,6 +30,7 @@ let imperial = store.get("imperial") ?? /-US$/i.test(navigator.language);
 let ride = null;      // { route, samples, hourlies, options, depart, from, to, mode, demo }
 let runId = 0;
 let note = "";        // shown with the next ride
+let arriveBy = null;  // unix seconds, for the next ride
 let leaveNow = true;  // until a time is picked
 let myPoint = null;   // last known location
 const ends = { from: null, to: null }; // { text, name, label, point }
@@ -393,8 +394,10 @@ $("form").onsubmit = async (e) => {
   e.preventDefault();
   const id = ++runId;
   const mode = $("form").elements.mode.value;
-  const rideNote = note;
+  const notes = [note];
+  const arrive = arriveBy;
   note = "";
+  arriveBy = null;
   if (leaveNow) $("when").value = localInput(new Date());
   $("go").disabled = true;
   try {
@@ -402,17 +405,22 @@ $("form").onsubmit = async (e) => {
     if (list?.places.length && list.text === $(list.which).value.trim() && !ends[list.which]) setEnd(list.which, list.places[0]);
     document.activeElement?.blur();
     closeList();
-    const depart = Math.floor(new Date($("when").value).getTime() / 1000);
+    let depart = Math.floor(new Date($("when").value).getTime() / 1000);
     const now = Date.now() / 1000;
     if (!Number.isFinite(depart)) throw new Error("Choose when you're leaving.");
     if (depart < now - 900) throw new Error("That time has passed. Choose a later one.");
-    if (depart > now + 14 * 86400) throw new Error("Forecasts only reach about two weeks ahead.");
+    if (Math.max(depart, arrive ?? 0) > now + 14 * 86400) throw new Error("Forecasts only reach about two weeks ahead.");
     say("Finding places…");
     const from = await resolve("from");
     const to = await resolve("to");
     say("Planning the route…");
     const route = await getRoute(from.point, to.point, mode);
     const samples = core.sampleRoute(route);
+    if (arrive) {
+      const latest = Math.floor((arrive - route.duration) / 60) * 60;
+      if (latest >= now - 60) depart = latest;
+      else notes.push(`It's too late to arrive by ${clock(arrive)}, so this is for leaving now.`);
+    }
     say("Checking the weather along it…");
     const until = depart + route.duration + 9 * core.HOUR;
     const midnight = Math.floor(now / 86400) * 86400; // forecasts start at 00:00 GMT today
@@ -420,7 +428,11 @@ $("form").onsubmit = async (e) => {
     const hourlies = await getForecasts(samples.map((s) => s.point), days);
     if (hourlies.length !== samples.length) throw new Error("The weather service sent an incomplete answer. Try again.");
     if (id !== runId) return;
-    ride = { route, samples, hourlies, depart, from: from.point, to: to.point, mode, note: rideNote,
+    if (arrive) {
+      $("when").value = localInput(new Date(depart * 1000));
+      leaveNow = notes.length > 1; // too late, so keep following the clock
+    }
+    ride = { route, samples, hourlies, depart, from: from.point, to: to.point, mode, note: notes.filter(Boolean).join(" "),
       names: [from.name ?? from.text, to.name ?? to.text], options: core.compareDepartures(samples, hourlies, depart) };
     // ArcGIS doesn't allow saving its coordinates, so those are looked up again next time.
     const keep = ({ point, magicKey, query, ...end }) => (magicKey || !point || end.lookup ? { ...end, lookup: true } : { ...end, point });
@@ -460,6 +472,17 @@ function openGoogleMaps(text, which) {
   $("form").elements.mode.value = link.mode;
   const go = () => {
     note = link.skipped ? "This Google Maps trip has stops along the way. The forecast covers the direct route from start to finish." : "";
+    const at = link.time && new Date(link.time.at).getTime() / 1000;
+    if (at && at < Date.now() / 1000 - 900) {
+      leaveNow = true;
+      note = `${note} The time set in Google Maps has passed, so this is for leaving now.`.trim();
+    } else if (at && link.time.arrive) {
+      leaveNow = true; // replaced once the travel time is known
+      arriveBy = at;
+    } else if (at) {
+      leaveNow = false;
+      $("when").value = link.time.at;
+    }
     $("form").requestSubmit();
   };
   if (link.from) go();

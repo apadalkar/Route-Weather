@@ -19,6 +19,7 @@ One click opens the forecast for that trip:
 
 - Your route colored by the weather you'll meet
 - The chance of rain or snow, temperature and wind along the way
+- The forecast for the departure or arrival time you set in Google Maps
 - A comparison of leaving now with leaving later
 - Driving and cycling routes
 

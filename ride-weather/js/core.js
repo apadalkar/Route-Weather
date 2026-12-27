@@ -207,7 +207,8 @@ export function placeFromPhoton({ properties: p, geometry }) {
 
 /** Read a trip or place from text containing a Google Maps link.
  *  Returns null if there's no such link, { short: true } for a share link that
- *  only Google can expand, { place }, or { from, to, mode, skipped }. Ends are
+ *  only Google can expand, { place }, or { from, to, mode, skipped, time }. `time`
+ *  is null or { at: "2026-12-26T21:30", arrive }, as set in Google Maps. Ends are
  *  { label, name, point? }, or null for "your location". */
 export function parseGoogleMaps(text) {
   let url;
@@ -227,7 +228,7 @@ export function parseGoogleMaps(text) {
   const to = q.get("destination") ?? q.get("daddr");
   if (to) {
     return { from: end(q.get("origin") ?? q.get("saddr")), to: end(to),
-      mode: q.get("travelmode") === "bicycling" ? "bike" : "car", skipped: Boolean(q.get("waypoints")) };
+      mode: q.get("travelmode") === "bicycling" ? "bike" : "car", skipped: Boolean(q.get("waypoints")), time: null };
   }
 
   const decode = (s) => { try { return decodeURIComponent(s.replace(/\+/g, " ")); } catch { return s; } };
@@ -250,7 +251,10 @@ export function parseGoogleMaps(text) {
   const aligned = points.length === named;
   const ends = names.map((n, i) => end(n, aligned && plain[i] && !plain[i].point ? points.shift() : null));
   if (!ends.at(-1)) return null;
-  return { from: ends[0], to: ends.at(-1), mode: /!3e1(?!\d)/.test(data) ? "bike" : "car", skipped: ends.length > 2 };
+  // !6e0 is "Depart at" and !6e1 "Arrive by". !8j is the clock time written as if it were UTC.
+  const set = data.match(/!6e([01])(?:!7e\d+)?!8j(\d{9,10})(?!\d)/);
+  const time = set && { at: new Date(set[2] * 1000).toISOString().slice(0, 16), arrive: set[1] === "1" };
+  return { from: ends[0], to: ends.at(-1), mode: /!3e1(?!\d)/.test(data) ? "bike" : "car", skipped: ends.length > 2, time };
 }
 
 export function googleMapsUrl(from, to, mode) {
