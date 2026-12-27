@@ -2,7 +2,7 @@
 
 Will it rain or snow on the ride home? Ride Weather plans a route, works out when you'll reach each point along it, and shows the forecast for **that place at that time**.
 
-![Sample ride with rain turning to snow](docs/screenshot.png)
+![Sample ride with rain turning to snow](ride-weather/docs/screenshot.png)
 
 *The built-in sample ride (`?demo`), with invented weather.*
 
@@ -18,9 +18,10 @@ Will it rain or snow on the ride home? Ride Weather plans a route, works out whe
 
 ## Run it
 
-There's nothing to install and no API key. ArcGIS answers without one today, but its documentation asks for one; if you put this online, add yours as `ESRI_KEY` in `js/api.js` and restrict it to your site.
+There's nothing to install and no API key. ArcGIS answers without one today, but its documentation asks for one; if you put this online, add yours as `ESRI_KEY` in `ride-weather/js/api.js` and restrict it to your site.
 
 ```sh
+cd ride-weather
 python3 -m http.server 8000
 ```
 
@@ -28,15 +29,15 @@ Then open http://localhost:8000, or http://localhost:8000/?demo for the sample r
 
 ## Open trips from Google Maps
 
-- **Paste a link:** copy the address of a Google Maps trip and paste it into either box. Short `maps.app.goo.gl` links can't be read; open them first and copy the full address.
-- **Use the button:** in Chrome, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the `extension` folder. Google Maps trips then get a **Check ride weather** button. It opens http://localhost:8000; change `APP` in `extension/button.js` if the app is somewhere else.
+- **Paste a link:** copy the address of a Google Maps trip and paste it into **Or paste a Google Maps link**. Short `maps.app.goo.gl` links can't be read; open them first and copy the full address.
+- **Use the button:** in Chrome, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the `ride-weather/extension` folder. Google Maps trips then get a **Check ride weather** button. It opens http://localhost:8000; change `APP` in `ride-weather/extension/button.js` if the app is somewhere else.
 - **Link to a trip:** add `?gmaps=` and the URL-encoded Google Maps link to the app's address.
 
 Trips with stops use the direct route from start to finish.
 
 ## Put it online
 
-In the GitHub repository, go to **Settings → Pages**, choose **Deploy from a branch**, then `main` and `/ (root)`.
+In the GitHub repository, go to **Settings → Pages**, choose **Deploy from a branch**, then `main` and `/ (root)`. The app will be at `/ride-weather/` under the address GitHub gives you.
 
 ## How it works
 
@@ -47,6 +48,8 @@ In the GitHub repository, go to **Settings → Pages**, choose **Deploy from a b
 5. Each arrival time is matched to its forecast hour. Open-Meteo's precipitation covers the hour *before* each timestamp, so 5:20 PM uses the 6 PM row.
 
 "Likely" means a 60% chance or more. "Possible" means 30 to 59%, or measurable precipitation in the forecast at a lower chance.
+
+These are in the `ride-weather` folder:
 
 | File | Purpose |
 | --- | --- |
@@ -70,4 +73,4 @@ In the GitHub repository, go to **Settings → Pages**, choose **Deploy from a b
 
 Weather by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Place search powered by [Esri](https://www.esri.com/), with [Photon](https://photon.komoot.io/), hosted by komoot, as backup. Routing hosted by FOSSGIS. Map display by [Leaflet](https://leafletjs.com/). Inter typeface under the SIL Open Font License, used where Apple's system font isn't available.
 
-Code is under the [MIT License](LICENSE).
+Code is under the [MIT License](ride-weather/LICENSE).

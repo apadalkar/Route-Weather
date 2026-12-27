@@ -61,13 +61,14 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.500"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
         Start from my location
       </button>
+      <input id="gmaps-link" class="paste" aria-label="Paste a Google Maps link" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="Or paste a Google Maps link">
       <div class="card line">
         <label for="when">Leaving</label>
         <input id="when" type="datetime-local">
       </div>
       <button type="submit" id="go" class="primary">Check my ride</button>
       <p id="message" role="status"></p>
-      <p class="hint">Touch and hold the map, or right-click, to set a destination. You can also paste a Google Maps link into either box. <a href="?demo">See a sample ride</a></p>
+      <p class="hint">Touch and hold the map, or right-click, to set a destination. <a href="?demo">See a sample ride</a></p>
     </form>
 
     <div id="ride" hidden>

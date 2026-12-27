@@ -438,7 +438,7 @@ $("form").onsubmit = async (e) => {
 
 /** Fill the form from a Google Maps link, and check the ride if it's a whole trip.
  *  Returns false if the text has no such link. */
-function openGoogleMaps(text, which = "to") {
+function openGoogleMaps(text, which) {
   const link = core.parseGoogleMaps(text);
   if (!link) return false;
   closeList();
@@ -450,11 +450,11 @@ function openGoogleMaps(text, which = "to") {
     $(side).value = "";
   };
   if (link.short) {
-    fill(which, null);
+    if (which) fill(which, null);
     say("Short Google Maps links can't be read here. Open it in your browser, then copy the full link from the address bar.", true);
     return true;
   }
-  if (link.place) { fill(which, link.place); say(""); return true; }
+  if (link.place) { fill(which ?? "to", link.place); say(""); return true; }
   fill("from", link.from);
   fill("to", link.to);
   $("form").elements.mode.value = link.mode;
@@ -470,6 +470,20 @@ function openGoogleMaps(text, which = "to") {
   }
   return true;
 }
+
+function readLinkBox() {
+  const text = $("gmaps-link").value.trim();
+  if (!text) return;
+  if (openGoogleMaps(text)) $("gmaps-link").value = "";
+  else say("That isn't a Google Maps trip or place link.", true);
+}
+$("gmaps-link").addEventListener("input", (e) => {
+  // Wait for Enter if it's being typed or edited; a pasted link is complete.
+  if (!/^(insertText|insertCompositionText|delete|history)/.test(e.inputType ?? "")) readLinkBox();
+});
+$("gmaps-link").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); readLinkBox(); }
+});
 
 /* ---------- start ---------- */
 // If location is already allowed, use it to rank nearby places first. Never prompts.
