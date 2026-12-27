@@ -1,33 +1,20 @@
 # Ride Weather
 
-A Chrome extension that adds a weather check to Google Maps. Open any trip, click **Check ride weather**, and see the forecast along your route, timed to when you'll reach each point.
+See the weather along your route, timed to when you'll reach each point.
 
-![Google Maps directions from Seattle to Snoqualmie Pass with the Check ride weather button](ride-weather/docs/google-maps.jpg)
+**Try it:** https://route-weather-ten.vercel.app
 
-One click opens the forecast for that trip:
+![Forecast for a drive from Seattle to Snoqualmie Pass, with rain turning to snow near the pass](ride-weather/docs/forecast.jpg)
 
-![The same trip in Ride Weather, with rain turning to snow near the pass](ride-weather/docs/forecast.jpg)
+## What it does
 
-## Add it to Chrome
+- Colors your route by the weather you'll meet
+- Shows the chance of rain or snow, temperature and wind along the way
+- Compares leaving now with leaving later
+- Works for driving and cycling
+- Opens trips from a pasted Google Maps link, including the departure or arrival time
 
-1. Download this repository (**Code → Download ZIP**) and unzip it.
-2. Open `chrome://extensions` and turn on **Developer mode**.
-3. Click **Load unpacked** and choose the `ride-weather/extension` folder.
-4. Open directions in Google Maps and click **Check ride weather**.
-
-## What you get
-
-- Your route colored by the weather you'll meet
-- The chance of rain or snow, temperature and wind along the way
-- The forecast for the departure or arrival time you set in Google Maps
-- A comparison of leaving now with leaving later
-- Driving and cycling routes
-
-## Use it without the extension
-
-Go to https://route-weather-ten.vercel.app and enter a trip or paste a Google Maps link.
-
-To run it yourself:
+## Run it
 
 ```sh
 cd ride-weather
