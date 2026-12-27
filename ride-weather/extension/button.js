@@ -1,5 +1,5 @@
-// Where Ride Weather runs. Change this if you put it online.
-const APP = "http://localhost:8000/";
+// Where Ride Weather runs. Use "http://localhost:8000/" to test local changes.
+const APP = "https://route-weather-ten.vercel.app/";
 
 const button = document.createElement("button");
 button.id = "ride-weather-button";
