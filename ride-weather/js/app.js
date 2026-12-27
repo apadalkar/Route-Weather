@@ -1,5 +1,5 @@
 import * as core from "./core.js";
-import { findPlaces, getForecasts, getRoute } from "./api.js";
+import { findPlaces, getForecasts, getRoute, locatePlace, suggestGap, suggestPlaces } from "./api.js";
 import { demoForecasts, demoRoute } from "./demo.js";
 import { createSheet } from "./sheet.js";
 
@@ -29,8 +29,10 @@ const store = {
 let imperial = store.get("imperial") ?? /-US$/i.test(navigator.language);
 let ride = null;      // { route, samples, hourlies, options, depart, from, to, mode, demo }
 let runId = 0;
+let note = "";        // shown with the next ride
 let leaveNow = true;  // until a time is picked
-const ends = { from: null, to: null }; // { text, label, point }
+let myPoint = null;   // last known location
+const ends = { from: null, to: null }; // { text, name, label, point }
 const lookups = { from: 0, to: 0 };
 
 /* ---------- formatting ---------- */
@@ -129,7 +131,8 @@ function render(fit = false) {
   const stops = core.rideForecast(samples, hourlies, depart);
   const sum = core.summarize(stops);
 
-  $("demo-note").hidden = !ride.demo;
+  $("demo-note").textContent = ride.demo ? "Sample ride with invented weather" : ride.note ?? "";
+  $("demo-note").hidden = !$("demo-note").textContent;
   $("ride-head").dataset.type = kind(sum);
   $("route-name").textContent = `${ride.names[0]} to ${ride.names[1]}`;
   $("arrive").textContent = clock(depart + route.duration);
@@ -208,42 +211,132 @@ function say(text, error = false) {
   $("message").classList.toggle("error", error);
 }
 
-function showMatches(which) {
-  const pick = $(`${which}-pick`);
-  const places = ends[which]?.places;
-  pick.hidden = !places?.length;
-  pick.replaceChildren(...(places ?? []).map((p, i) => new Option(p.label, i)));
-  if (places) pick.value = Math.max(0, places.findIndex((p) => p.label === ends[which].label));
-  pick.onchange = () => { ends[which] = { ...ends[which], ...places[pick.value] }; };
+// Suggestions for the field being typed in: { which, text, places, active }
+let list = null;
+const typing = { from: 0, to: 0, timer: 0, sent: 0 };
+
+/** Rank places near the trip first: the other end, then you, then the map. */
+function searchNear(which) {
+  return ends[which === "from" ? "to" : "from"]?.point ?? myPoint ??
+    (map.getZoom() >= 8 ? [map.getCenter().lat, map.getCenter().wrap().lng] : null);
+}
+
+function closeList() {
+  clearTimeout(typing.timer);
+  list = null;
+  drawList();
+}
+
+function drawList() {
+  $("places").hidden = !list?.places.length;
+  $("places").replaceChildren(...(list?.places ?? []).map((p, i) => {
+    const li = el("li", "", el("span", "name", p.name), el("span", "sub", p.detail ?? ""));
+    li.id = `place-${i}`;
+    li.setAttribute("role", "option");
+    li.setAttribute("aria-selected", String(i === list.active));
+    li.onmousedown = (e) => e.preventDefault(); // keep the field focused until the click lands
+    li.onclick = () => choose(p);
+    return li;
+  }));
+  for (const which of ["from", "to"]) {
+    const open = list?.which === which && list.places.length > 0;
+    $(which).setAttribute("aria-expanded", String(open));
+    if (open && list.active >= 0) $(which).setAttribute("aria-activedescendant", `place-${list.active}`);
+    else $(which).removeAttribute("aria-activedescendant");
+  }
+  if (sheet.at === "mid") sheet.snap();
+}
+
+function setEnd(which, place) {
+  lookups[which]++;
+  ends[which] = { ...place, text: place.label };
+  $(which).value = place.label;
+  return ends[which];
+}
+
+/** Fill in the coordinates of a chosen place. */
+async function pinDown(which, end) {
+  if (end.point) return end;
+  const found = { ...end, point: await locatePlace(end) };
+  if (ends[which] === end) ends[which] = found;
+  return found;
+}
+
+function choose(place) {
+  const { which } = list;
+  pinDown(which, setEnd(which, place)).catch(() => {}); // get a head start; submitting retries and reports
+  closeList();
+  say("");
+  if (which === "from" && !$("to").value.trim()) $("to").focus();
+}
+
+function suggest(which) {
+  clearTimeout(typing.timer);
+  const text = $(which).value.trim();
+  if (text.length < 2) return closeList();
+  if (list?.which !== which) { list = null; drawList(); }
+  const id = lookups[which];
+  // Ask while typing, not just after a pause: at once, then every `suggestGap` ms.
+  typing.timer = setTimeout(async () => {
+    typing.sent = Date.now();
+    const places = await suggestPlaces(text, searchNear(which)).catch(() => null);
+    // Show answers as they arrive, even mid-word, but never one older than what's
+    // on screen or one for a field that has since been filled in or left.
+    if (!places || id < typing[which] || ends[which] || document.activeElement !== $(which)) return;
+    if ($(which).value.trim().length < 2) return;
+    typing[which] = id;
+    list = { which, text, places, active: -1 };
+    drawList();
+  }, Math.max(0, typing.sent + suggestGap() - Date.now()));
 }
 
 async function resolve(which) {
   const text = $(which).value.trim();
   if (!text) throw new Error(which === "from" ? "Enter where you're starting." : "Enter where you're going.");
-  if (ends[which]?.text === text) return ends[which];
+  if (ends[which]?.text === text) return pinDown(which, ends[which]);
   const id = ++lookups[which];
-  const places = await findPlaces(text);
+  let places = list?.which === which && list.text === text ? list.places : null;
+  const near = searchNear(which);
+  if (!places?.length) places = await suggestPlaces(text, near).catch(() => []);
+  if (!places.length) places = await findPlaces(text, near);
   if (!places.length) throw new Error(`Couldn't find “${text}”. Try adding a city or state.`);
-  const end = { text, places, ...places[0] };
-  if (id === lookups[which] && $(which).value.trim() === text) {
-    ends[which] = end;
-    showMatches(which);
-    if (sheet.at === "mid") sheet.snap();
-  }
-  return end;
+  // Show the full match in the field, so a wrong guess is easy to spot.
+  if (id === lookups[which] && $(which).value.trim() === text) return pinDown(which, setEnd(which, places[0]));
+  return pinDown(which, { ...places[0], text: places[0].label });
 }
 
 for (const which of ["from", "to"]) {
-  $(which).addEventListener("input", () => { ends[which] = null; lookups[which]++; showMatches(which); });
+  $(which).addEventListener("input", () => {
+    if (openGoogleMaps($(which).value, which)) return;
+    ends[which] = null; lookups[which]++; suggest(which);
+  });
   $(which).addEventListener("change", () => { if ($(which).value.trim()) resolve(which).catch((e) => say(e.message, true)); });
+  $(which).addEventListener("focus", () => { if (list && list.which !== which) closeList(); });
+  $(which).addEventListener("keydown", (e) => {
+    if (e.isComposing || list?.which !== which || !list.places.length) return;
+    const n = list.places.length;
+    if (e.key === "ArrowDown") list.active = (list.active + 1) % n;
+    else if (e.key === "ArrowUp") list.active = list.active <= 0 ? n - 1 : list.active - 1;
+    else if (e.key === "Enter" && list.active >= 0) { e.preventDefault(); return choose(list.places[list.active]); }
+    else if (e.key === "Escape") { e.preventDefault(); return closeList(); }
+    else return;
+    e.preventDefault();
+    drawList();
+  });
 }
+// Closing on click rather than blur keeps buttons from moving out from under a press.
+document.addEventListener("click", (e) => {
+  if (list && !e.target.closest("#places, .boxes")) closeList();
+});
+$("form").addEventListener("focusin", (e) => {
+  if (list && e.target.matches(":focus-visible") && !e.target.closest(".boxes")) closeList();
+});
 
 $("swap").onclick = () => {
   lookups.from++; lookups.to++;
   [$("from").value, $("to").value] = [$("to").value, $("from").value];
   [ends.from, ends.to] = [ends.to, ends.from];
-  showMatches("from");
-  showMatches("to");
+  closeList();
 };
 
 function findMe(done) {
@@ -251,6 +344,7 @@ function findMe(done) {
   navigator.geolocation.getCurrentPosition(
     ({ coords }) => {
       const point = [coords.latitude, coords.longitude];
+      myPoint = point;
       meLayer.clearLayers();
       L.marker(point, { icon: L.divIcon({ html: '<div class="me"></div>', className: "", iconSize: [18, 18] }), title: "You are here", interactive: false }).addTo(meLayer);
       done(point);
@@ -266,10 +360,8 @@ function findMe(done) {
 $("center").onclick = () => findMe((point) => focusMap(point, Math.max(map.getZoom(), 14)));
 
 function setPoint(which, text, point) {
-  lookups[which]++;
-  $(which).value = text;
-  ends[which] = { text, label: text, point };
-  showMatches(which);
+  setEnd(which, { name: text, label: text, point });
+  closeList();
 }
 $("locate").onclick = () => {
   say("Finding your location…");
@@ -301,10 +393,15 @@ $("form").onsubmit = async (e) => {
   e.preventDefault();
   const id = ++runId;
   const mode = $("form").elements.mode.value;
+  const rideNote = note;
+  note = "";
   if (leaveNow) $("when").value = localInput(new Date());
-  document.activeElement?.blur();
   $("go").disabled = true;
   try {
+    // Take the top suggestion for the field being typed in before the list closes.
+    if (list?.places.length && list.text === $(list.which).value.trim() && !ends[list.which]) setEnd(list.which, list.places[0]);
+    document.activeElement?.blur();
+    closeList();
     const depart = Math.floor(new Date($("when").value).getTime() / 1000);
     const now = Date.now() / 1000;
     if (!Number.isFinite(depart)) throw new Error("Choose when you're leaving.");
@@ -323,9 +420,11 @@ $("form").onsubmit = async (e) => {
     const hourlies = await getForecasts(samples.map((s) => s.point), days);
     if (hourlies.length !== samples.length) throw new Error("The weather service sent an incomplete answer. Try again.");
     if (id !== runId) return;
-    ride = { route, samples, hourlies, depart, from: from.point, to: to.point, mode,
-      names: [from.text, to.text], options: core.compareDepartures(samples, hourlies, depart) };
-    store.set("trip", { from, to, mode });
+    ride = { route, samples, hourlies, depart, from: from.point, to: to.point, mode, note: rideNote,
+      names: [from.name ?? from.text, to.name ?? to.text], options: core.compareDepartures(samples, hourlies, depart) };
+    // ArcGIS doesn't allow saving its coordinates, so those are looked up again next time.
+    const keep = ({ point, magicKey, query, ...end }) => (magicKey || !point || end.lookup ? { ...end, lookup: true } : { ...end, point });
+    store.set("trip", { from: keep(from), to: keep(to) });
     say("");
     setView("ride");
     render(true);
@@ -337,7 +436,60 @@ $("form").onsubmit = async (e) => {
   }
 };
 
+/** Fill the form from a Google Maps link, and check the ride if it's a whole trip.
+ *  Returns false if the text has no such link. */
+function openGoogleMaps(text, which) {
+  const link = core.parseGoogleMaps(text);
+  if (!link) return false;
+  closeList();
+  const fill = (side, end) => {
+    // Google's names are complete, so ones without coordinates get an exact lookup.
+    if (end) return setEnd(side, end);
+    lookups[side]++;
+    ends[side] = null;
+    $(side).value = "";
+  };
+  if (link.short) {
+    if (which) fill(which, null);
+    say("Short Google Maps links can't be read here. Open it in your browser, then copy the full link from the address bar.", true);
+    return true;
+  }
+  if (link.place) { fill(which ?? "to", link.place); say(""); return true; }
+  fill("from", link.from);
+  fill("to", link.to);
+  $("form").elements.mode.value = link.mode;
+  const go = () => {
+    note = link.skipped ? "This Google Maps trip has stops along the way. The forecast covers the direct route from start to finish." : "";
+    $("form").requestSubmit();
+  };
+  if (link.from) go();
+  else {
+    say("Finding your location…");
+    const id = lookups.from;
+    findMe((point) => { if (id === lookups.from) { setPoint("from", "My location", point); go(); } });
+  }
+  return true;
+}
+
+function readLinkBox() {
+  const text = $("gmaps-link").value.trim();
+  if (!text) return;
+  if (openGoogleMaps(text)) $("gmaps-link").value = "";
+  else say("That isn't a Google Maps trip or place link.", true);
+}
+$("gmaps-link").addEventListener("input", (e) => {
+  // Wait for Enter if it's being typed or edited; a pasted link is complete.
+  if (!/^(insertText|insertCompositionText|delete|history)/.test(e.inputType ?? "")) readLinkBox();
+});
+$("gmaps-link").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); readLinkBox(); }
+});
+
 /* ---------- start ---------- */
+// If location is already allowed, use it to rank nearby places first. Never prompts.
+navigator.permissions?.query({ name: "geolocation" }).then((p) => {
+  if (p.state === "granted") navigator.geolocation.getCurrentPosition(({ coords }) => { myPoint ??= [coords.latitude, coords.longitude]; }, () => {}, { maximumAge: 600000 });
+}).catch(() => {});
 labelUnits();
 $("when").value = localInput(new Date());
 if (new URLSearchParams(location.search).has("demo")) {
@@ -357,14 +509,18 @@ if (new URLSearchParams(location.search).has("demo")) {
   render(true);
 } else {
   const trip = store.get("trip");
-  if (trip?.from?.point && trip?.to?.point) {
+  if (trip?.from?.text && trip?.to?.text) {
     for (const which of ["from", "to"]) {
       if (trip[which].text === "My location") continue; // you may have moved
       ends[which] = trip[which];
       $(which).value = trip[which].text;
-      showMatches(which);
     }
-    $("form").elements.mode.value = trip.mode;
+  }
+  // ?gmaps=<link> opens a Google Maps trip; the browser extension uses it.
+  const link = new URLSearchParams(location.search).get("gmaps");
+  if (link) {
+    history.replaceState(null, "", location.pathname);
+    if (!openGoogleMaps(link)) say("That Google Maps link doesn't have a trip in it.", true);
   }
 }
 sheet.snap("mid");
