@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ride Weather</title>
+<meta name="description" content="Will it rain or snow on your ride? See the forecast at each point of a route, timed to when you get there.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%231565c0' d='M12 2c4 6 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7 7-13z'/></svg>">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="map" aria-label="Map of the route, colored by weather"></div>
+
+<div class="controls glass">
+  <button type="button" id="center" aria-label="Show my location on the map">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+  </button>
+  <button type="button" id="units"></button>
+</div>
+
+<main id="sheet" class="sheet glass">
+  <div id="handle" class="handle">
+    <button type="button" id="grabber" class="grabber" aria-label="Resize panel"></button>
+    <header id="plan-head">
+      <h1>Ride Weather</h1>
+    </header>
+    <header id="ride-head" hidden>
+      <div aria-live="polite">
+        <h2 id="headline"></h2>
+        <p id="route-name" class="sub"></p>
+      </div>
+      <button type="button" id="close" class="round" aria-label="Close and plan another ride">
+        <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
+      </button>
+    </header>
+  </div>
+
+  <div id="body" class="body">
+    <form id="form" novalidate>
+      <div class="card ends">
+        <span class="dot start" aria-hidden="true"></span>
+        <div class="end">
+          <input id="from" aria-label="From" autocomplete="off" enterkeyhint="next" placeholder="From">
+          <select id="from-pick" aria-label="Matching start places" hidden></select>
+        </div>
+        <button type="button" id="locate" class="icon-btn" aria-label="Start from my location">
+          <svg viewBox="0 0 24 24"><path d="M20 4L4 11l7 2 2 7z"/></svg>
+        </button>
+        <span class="dot finish" aria-hidden="true"></span>
+        <div class="end">
+          <input id="to" aria-label="To" autocomplete="off" enterkeyhint="go" placeholder="To">
+          <select id="to-pick" aria-label="Matching destinations" hidden></select>
+        </div>
+        <button type="button" id="swap" class="icon-btn" aria-label="Swap start and destination">
+          <svg viewBox="0 0 24 24"><path d="M8 20V4M4 8l4-4 4 4M16 4v16M12 16l4 4 4-4"/></svg>
+        </button>
+      </div>
+      <div class="segments" role="radiogroup" aria-label="Travel by">
+        <label><input type="radio" name="mode" value="bike" checked><span>Bicycle</span></label>
+        <label><input type="radio" name="mode" value="car"><span>Car or motorbike</span></label>
+      </div>
+      <div class="card line">
+        <label for="when">Leaving</label>
+        <input id="when" type="datetime-local">
+      </div>
+      <button type="submit" id="go" class="primary">Check my ride</button>
+      <p id="message" role="status"></p>
+      <p class="hint">Touch and hold the map, or right-click, to set a destination. <a href="?demo">See a sample ride</a></p>
+    </form>
+
+    <div id="ride" hidden>
+      <p id="demo-note" class="hint" hidden>Sample ride with invented weather</p>
+      <dl class="card facts">
+        <div><dd id="arrive"></dd><dt>arrival</dt></div>
+        <div><dd id="length"></dd><dt>travel time</dt></div>
+        <div><dd id="distance"></dd><dt>distance</dt></div>
+      </dl>
+      <p id="detail"></p>
+      <h3>Leave at</h3>
+      <div id="departures" class="departures"></div>
+      <h3>Along the way</h3>
+      <ol id="stops" class="card stops"></ol>
+      <div class="actions">
+        <button type="button" id="back" class="tinted">Plan the ride back</button>
+        <a id="gmaps" class="tinted" target="_blank" rel="noopener">Open in Google Maps</a>
+      </div>
+    </div>
+
+    <footer>
+      Weather by <a href="https://open-meteo.com/">Open-Meteo</a>. Routes by <a href="https://routing.openstreetmap.de/about.html">FOSSGIS OSRM</a>.
+      Places © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Times don't include traffic.
+    </footer>
+  </div>
+</main>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
